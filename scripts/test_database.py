@@ -4,22 +4,30 @@ import asyncio
 
 from sqlalchemy import text
 
-from app.db.database import create_database_engine
+from app.db.database import create_database_engine, create_session_factory
 
 
 async def check_database() -> None:
     engine = create_database_engine()
     try:
+        session_factory = create_session_factory(engine)
+        previous_session = None
         print("Before checkout:", engine.pool.status())
         backend_ids = []
         for attempt in (1, 2):
-            async with engine.connect() as connection:
-                print(f"Checkout {attempt}:", engine.pool.status())
-                if await connection.scalar(text("SELECT 1")) != 1:
+            async with session_factory() as session:
+                if session is previous_session or session.in_transaction():
+                    raise RuntimeError("Expected a fresh session.")
+                if await session.scalar(text("SELECT 1")) != 1:
                     raise RuntimeError("Unexpected database response.")
-                backend_ids.append(await connection.scalar(text("SELECT pg_backend_pid()")))
+                print(f"Checkout {attempt}:", engine.pool.status())
+                backend_ids.append(await session.scalar(text("SELECT pg_backend_pid()")))
+                previous_session = session
+            if session.in_transaction() or engine.pool.checkedout() != 0:
+                raise RuntimeError("Session cleanup failed.")
             print(f"Return {attempt}:", engine.pool.status())
 
+        print("Two independent sessions verified.")
         if backend_ids[0] == backend_ids[1]:
             print("Reused the same PostgreSQL backend.")
         else:

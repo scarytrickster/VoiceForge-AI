@@ -56,25 +56,67 @@ The builder removes those options and any existing `ssl` query value, then passe
 
 `create_async_engine(...)` returns an engine ready to obtain connections. Building it requires no network round trip, which is why `create_database_engine()` is a regular `def`. A successful construction alone says nothing about whether credentials work.
 
-### 4. Open a connection and run SQL
+### 4. Create a session and run SQL
 
 In [test_database.py](../scripts/test_database.py), the central lines are
 
 ```python
-async with engine.connect() as connection:
-    if await connection.scalar(text("SELECT 1")) != 1:
+session_factory = create_session_factory(engine)
+async with session_factory() as session:
+    if await session.scalar(text("SELECT 1")) != 1:
         raise RuntimeError("Unexpected database response.")
 ```
 
-Entering `async with` obtains a connection. On this first use the driver connects and authenticates. SQLAlchemy's `text()` wraps literal SQL as an executable statement. PostgreSQL returns one row with one column. The `scalar()` method extracts the first value, so Python can compare it directly with the integer `1`.
+Entering the block creates a session. The first query checks out a connection and automatically starts a transaction. SQLAlchemy's `text()` wraps literal SQL as an executable statement. PostgreSQL returns one row with one column. The `scalar()` method extracts the first value, so Python can compare it directly with the integer `1`.
 
-Like TypeScript's `await`, Python's `await` lets other work run on the event loop while network I/O is pending. This script has one query. Async becomes particularly useful when several requests need to wait for independent responses.
+Like TypeScript's `await`, Python's `await` lets other work run on the event loop while network I/O is pending. The script also reads the backend identifier before closing each session.
 
 ### 5. Clean up and report the outcome
 
 Leaving `async with` returns the connection to the engine. The `finally` block awaits `engine.dispose()` to close idle connections even if the query fails. This script owns the engine for one run, much like a short Prisma script that calls `$disconnect()` before exiting.
 
 The `__main__` guard runs the check only when launched directly as a program. `asyncio.run()` manages the event loop. A failure prints the exception type and exits with code 1. Raw exception messages may contain sensitive connection details, so the script omits them.
+
+## Engine, connection and session
+
+| Component | Job | Lifetime in this script |
+| --- | --- | --- |
+| Engine | Owns the driver configuration and connection pool | One per run |
+| Connection | Carries SQL and results over a database connection | Borrowed for a transaction, then returned |
+| Session factory | Stores the settings used to build sessions | One per engine in this example |
+| AsyncSession | Tracks transaction state and, when using the ORM, loaded objects and pending changes | One per block |
+
+In [database.py](../app/db/database.py), the factory builder returns
+
+```python
+async_sessionmaker(bind=engine, expire_on_commit=False)
+```
+
+`bind=engine` selects the existing engine and pool. Call the resulting factory each time you need a fresh session. In TypeScript terms, imagine a function that captures a shared client and returns a new object with its own state on every call.
+
+```text
+One factory bound to one engine
+  First call  -> session A -> borrow connection 1 -> read -> close A -> return 1
+  Second call -> session B -> borrow connection 1 -> read -> close B -> return 1
+```
+
+### Transactions and cleanup
+
+The session starts with no transaction. After the first query, further queries in that transaction use the same connection. The script only reads data, so it needs no commit. Leaving `async with session_factory() as session` closes the session, rolls back any unfinished transaction and releases the connection, including when a query raises an exception.
+
+For writes, explicitly call `await session.commit()` when all related operations succeed. Use `await session.rollback()` to abandon a transaction if you intend to continue using the session after an error. Closing the session cannot undo a completed commit.
+
+Prisma's interactive `$transaction(async (tx) => ...)` also gives a block of work its own transaction context. Prisma commits when that callback succeeds. Our plain session context manager handles cleanup and leaves the commit decision to the caller.
+
+### What expires after a commit?
+
+By default, SQLAlchemy marks loaded ORM attributes as expired after commit. Reading one again may require a database query. Ordinary Python attribute access has no place to write `await`, so implicit loading can fail in async code. With `expire_on_commit=False`, already loaded values remain readable after commit. They can become stale if someone else changes the row. Use `await session.refresh(obj)` inside an active session when you need to reload it. This option has no effect on the integer returned by `SELECT 1`.
+
+### Concurrent requests
+
+Give each concurrent task its own session. Imagine two reservation requests sharing a session. While one awaits a query, the other could roll back their shared transaction or trigger a concurrent operation error. Share the factory and engine instead. Simultaneous transactions can borrow different connections, while sequential sessions can reuse one.
+
+The script checks that the two Python session objects differ and each starts without a transaction. After each block it checks that the transaction ended and the pool has zero checkouts. That last check is appropriate here because the script owns the engine. A busy server may have other borrowers.
 
 ## How the connection pool works
 
@@ -88,7 +130,7 @@ Second -> A idle     -> ping and reuse A  -> SELECT 1 -> return A
 End    -> dispose engine -> close idle A
 ```
 
-Entering each `async with engine.connect()` block checks out a connection for exclusive use. Leaving the block ends any uncommitted transaction with a rollback and returns the connection, even if Python raises an exception. The next caller can borrow it.
+The script prints checkout status after the first query because creating an idle session alone does not borrow a connection.
 
 ### Development settings
 
@@ -138,6 +180,14 @@ Both examples allow seven concurrent borrowers. SQLAlchemy also lets us specify 
 - Measure checkout wait times, timeout counts and database load before raising limits. The sequential demo checks reuse only. It does not simulate saturation or force disconnects.
 
 ## Interview practice
+
+**Can two independent sessions use the same database connection?** Yes, one after the other. The first returns it before the second borrows it.
+
+**Why share the factory instead of a global session?** The factory holds common configuration. Each session owns mutable transaction state that must stay isolated from concurrent tasks.
+
+**Does leaving a session block commit my changes?** No. This context manager closes the session. Explicitly commit writes you want to keep.
+
+**Does expire_on_commit=False guarantee fresh data?** No. It preserves loaded values. Refresh them explicitly when needed.
 
 **Does a size of five open five connections at startup?** No. Connections open on demand. This demonstration uses only one.
 
