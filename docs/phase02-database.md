@@ -12,7 +12,7 @@ uv run python -m scripts.test_database
 uv run pytest -q
 ```
 
-Expect `Database check passed. SELECT 1 returned 1.` from the script. Run it as a module with `-m` so Python can import the sibling `app` package. The pytest command runs the separate health test under `tests/` and needs no live database.
+Expect `Database check passed. SELECT 1 returned 1.` from the script. Run it as a module with `-m` so Python can import the sibling `app` package. The pytest command runs offline tests under `tests/`. Start the API with `uv run uvicorn app.main:app` to try the probes below.
 
 ## Who does what?
 
@@ -179,7 +179,68 @@ Both examples allow seven concurrent borrowers. SQLAlchemy also lets us specify 
 - Hold a connection only while doing database work. Return it before waiting for a caller to speak or an external service to respond.
 - Measure checkout wait times, timeout counts and database load before raising limits. The sequential demo checks reuse only. It does not simulate saturation or force disconnects.
 
+## How FastAPI manages database resources
+
+There are two lifetimes to keep separate. The application owns the engine and factory for the lifetime of a worker. Each request that asks for a session owns its own short block of database work.
+
+```text
+Worker startup -> create engine and factory -> yield control to FastAPI
+    |
+    +-- GET /health -> answer immediately
+    |
+    +-- GET /ready -> get_db -> yield one AsyncSession
+    |                         -> SELECT 1 borrows a connection
+    |                         -> close session and return connection
+    |                         -> send 200 or 503
+    |
+Graceful shutdown -> finish requests -> await engine.dispose()
+```
+
+### Lifespan and shutdown
+
+[app/main.py](../app/main.py) passes an async context manager to `FastAPI(lifespan=lifespan)`. Its code before `yield` runs once at worker startup. When a URL is configured, the worker creates an engine and saves the reusable factory on `app.state`. Importing the module opens no database connection. The first query makes the actual checkout.
+
+During graceful shutdown, execution resumes after `yield`. The `finally` block clears the factory and awaits engine disposal, closing idle connections. Disposal cannot reclaim a connection still held by a request. Let requests finish and close their sessions first. A forced process kill can bypass Python cleanup.
+
+### Dependency injection and yield
+
+In the readiness handler, `Annotated[AsyncSession, Depends(get_db, scope="function")]` gives Python tools the parameter type and tells FastAPI how to supply its value. The client sends no session. FastAPI calls [get_db](../app/db/dependencies.py) and passes in the current request.
+
+1. The dependency finds the factory on `request.app.state`. A missing factory means the database is unavailable.
+2. `async with factory() as session` enters an asynchronous context manager. It can await work both on entry and on exit.
+3. `yield session` pauses the async generator. Unlike `return`, it preserves the surrounding context while the handler runs. FastAPI normally caches the dependency within a single request. The next request gets a new session.
+4. The first SQL statement acquires a connection and starts a transaction. Future business services must explicitly commit writes. The dependency never commits.
+5. Function scope makes FastAPI resume the generator before sending the response. If the handler raises, Python delivers that exception at the yield point. Leaving the context closes the session in either case, rolling back unfinished work and returning the connection. The dependency lets handler exceptions propagate.
+
+In Express, middleware might attach a client to a typed request and arrange cleanup separately. FastAPI declares the required resource in the handler signature and keeps acquisition and release together in the dependency. The worker-wide factory plays a similar role to a shared Node.js pool stored in `app.locals`.
+
+### Liveness and readiness
+
+| Request | Question | Response |
+| --- | --- | --- |
+| GET /health | Can the API respond? | 200 with status, service and version |
+| GET /ready | Can this worker run a PostgreSQL query now? | 200 with `{"status":"ready"}` |
+| GET /ready during an outage | Can this worker accept database work? | 503 with `{"detail":"Database unavailable"}` |
+
+The five-second `asyncio.timeout` surrounds `session.scalar(text("SELECT 1"))`. It covers waiting for pool capacity, connecting, pre-ping and query execution. Cancellation and cleanup can take extra time. A missing URL, initialization failure, failed checkout, timeout or unexpected result leaves the worker unready. Restart after fixing startup configuration. An existing engine can retry a temporary outage on the next probe.
+
+Use liveness for restart decisions and readiness to decide whether to send traffic. Restarting every worker during a database outage can make recovery harder. Each readiness probe consumes pool capacity and can wake a sleeping Neon database. Choose a probe interval and failure threshold that tolerate occasional cold starts. Keep debug mode off in production and avoid logging exception text that may contain credentials.
+
+### Testing without Neon
+
+[tests/test_readiness.py](../tests/test_readiness.py) exercises the real session factory with a mock engine and substitutes the SQL operation to simulate success and pool exhaustion. HTTPX's ASGI transport does not start lifespan automatically, so tests that need it enter the lifespan context explicitly.
+
+For the timeout test, `app.dependency_overrides[get_db]` supplies a fake session with a slow query. The key is the original dependency function. Pytest's `monkeypatch` restores the mapping afterward so other tests use the normal dependency. This isolates handler behavior. Separate tests exercise the real dependency's session cleanup and verify shutdown disposal.
+
 ## Interview practice
+
+**Why use yield instead of returning a session from inside async with?** Returning would leave the context before the handler uses the session. Yield keeps it open through the handler.
+
+**Why does the timeout include connection checkout?** Constructing a session is lazy. The first SQL statement needs a connection, so the timeout starts before that statement.
+
+**Why dispose the engine only on shutdown?** Requests share the pool. Disposing it after each response would throw away reusable connections.
+
+**Why override a dependency in tests?** It lets a test control the injected object and reproduce conditions such as a slow database without network access.
 
 **Can two independent sessions use the same database connection?** Yes, one after the other. The first returns it before the second borrows it.
 
@@ -199,7 +260,7 @@ Both examples allow seven concurrent borrowers. SQLAlchemy also lets us specify 
 
 **What does a successful SELECT 1 prove?** The configured server accepted the connection and executed a query. It does not test access to a particular table or permission to write data.
 
-**Why can the health test pass when PostgreSQL is offline?** The health endpoint checks whether FastAPI can respond. Only the standalone connection check contacts PostgreSQL.
+**Why can the health test pass when PostgreSQL is offline?** The health endpoint answers without a database session. The readiness endpoint and standalone script check PostgreSQL separately.
 
 **Why use finally if async with already cleans up?** They own different resources. The context manager releases one connection. The script disposes of the engine's pool when its work ends.
 

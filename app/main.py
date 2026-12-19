@@ -1,8 +1,40 @@
-from fastapi import FastAPI
+import asyncio
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.db.database import create_database_engine, create_session_factory
+from app.db.dependencies import get_db
+
+READINESS_TIMEOUT_SECONDS = 5.0
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    engine = None
+    app.state.session_factory = None
+    try:
+        if settings.database_url:
+            try:
+                engine = create_database_engine()
+                app.state.session_factory = create_session_factory(engine)
+            except Exception:
+                logging.getLogger(__name__).error("Database initialization failed.")
+        yield
+    finally:
+        app.state.session_factory = None
+        if engine is not None:
+            await engine.dispose()
+
 
 app = FastAPI(
+    lifespan=lifespan,
     title=settings.app_name,
     version=settings.app_version,
     debug=settings.debug,
@@ -16,3 +48,18 @@ async def health_check() -> dict[str, str]:
         "service": settings.service_name,
         "version": app.version,
     }
+
+
+@app.get("/ready", responses={503: {"description": "Database unavailable"}})
+async def readiness_check(
+    session: Annotated[AsyncSession, Depends(get_db, scope="function")],
+) -> dict[str, str]:
+    try:
+        # The first statement also checks out a pooled connection.
+        async with asyncio.timeout(READINESS_TIMEOUT_SECONDS):
+            result = await session.scalar(text("SELECT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable") from None
+    if result != 1:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ready"}
