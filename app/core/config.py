@@ -1,4 +1,4 @@
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,6 +11,10 @@ class Settings(BaseSettings):
     environment: str = "development"
     debug: bool = False
     database_url: SecretStr | None = None
+    pool_size: int = Field(default=5, gt=0)
+    max_overflow: int = Field(default=2, ge=0)
+    pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
+    pool_pre_ping: bool = True
 
 
 settings = Settings()

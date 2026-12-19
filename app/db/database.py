@@ -20,4 +20,11 @@ def create_database_engine() -> AsyncEngine:
     url = url.set(drivername="postgresql+asyncpg").difference_update_query(
         ["sslmode", "channel_binding", "ssl"]
     )
-    return create_async_engine(url, connect_args={"ssl": ssl.create_default_context()})
+    return create_async_engine(
+        url,
+        connect_args={"ssl": ssl.create_default_context()},
+        pool_size=settings.pool_size,
+        max_overflow=settings.max_overflow,
+        pool_timeout=settings.pool_timeout,
+        pool_pre_ping=settings.pool_pre_ping,
+    )

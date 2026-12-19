@@ -62,7 +62,8 @@ In [test_database.py](../scripts/test_database.py), the central lines are
 
 ```python
 async with engine.connect() as connection:
-    result = await connection.scalar(text("SELECT 1"))
+    if await connection.scalar(text("SELECT 1")) != 1:
+        raise RuntimeError("Unexpected database response.")
 ```
 
 Entering `async with` obtains a connection. On this first use the driver connects and authenticates. SQLAlchemy's `text()` wraps literal SQL as an executable statement. PostgreSQL returns one row with one column. The `scalar()` method extracts the first value, so Python can compare it directly with the integer `1`.
@@ -75,7 +76,74 @@ Leaving `async with` returns the connection to the engine. The `finally` block a
 
 The `__main__` guard runs the check only when launched directly as a program. `asyncio.run()` manages the event loop. A failure prints the exception type and exits with code 1. Raw exception messages may contain sensitive connection details, so the script omits them.
 
+## How the connection pool works
+
+Opening a PostgreSQL connection takes time because the driver sets up a network connection, negotiates TLS and authenticates. SQLAlchemy's async engine already owns a pool that can keep connections open between queries. VoiceForge configures that pool and uses the direct Neon endpoint. No extra driver pool or Neon PgBouncer is needed.
+
+```text
+One engine, two sequential checkouts
+
+First  -> pool empty -> open connection A -> SELECT 1 -> return A
+Second -> A idle     -> ping and reuse A  -> SELECT 1 -> return A
+End    -> dispose engine -> close idle A
+```
+
+Entering each `async with engine.connect()` block checks out a connection for exclusive use. Leaving the block ends any uncommitted transaction with a rollback and returns the connection, even if Python raises an exception. The next caller can borrow it.
+
+### Development settings
+
+Pydantic reads these variables from the environment or local `.env`. Restart the process after changing them so it builds a new engine with the updated settings.
+
+| Variable | Default | Effect per engine |
+| --- | --- | --- |
+| POOL_SIZE | 5 | Keep up to five idle connections. Start empty and open them on demand. |
+| MAX_OVERFLOW | 2 | Allow two additional simultaneous connections during bursts. Close excess connections as they return once five are idle. |
+| POOL_TIMEOUT | 5 seconds | When all seven slots are busy, wait up to five seconds for a slot before raising a SQLAlchemy timeout. |
+| POOL_PRE_PING | true | Check a previously opened connection before handing it out. |
+
+The settings require a positive pool size and timeout. Overflow can be zero to disable extra capacity. A pool timeout limits waiting for capacity. Connecting to Neon and executing a slow query can each take longer.
+
+A **stale connection** looks idle to Python even though the network or server has closed it. Pre-ping costs an extra round trip on reuse. If SQLAlchemy detects a disconnect, it tries to replace the connection. A database outage can still make checkout fail, and pre-ping cannot recover work interrupted mid-query.
+
+### Read the live demonstration
+
+Run `uv run python -m scripts.test_database`. The script checks out twice from one engine and compares `pg_backend_pid()`, the identifier of the PostgreSQL process serving each connection. Matching identifiers on this direct endpoint show reuse. A different identifier can indicate a reconnect, so the script reports reuse separately from query success.
+
+| Stage | Idle | Checked out | Current overflow |
+| --- | ---: | ---: | ---: |
+| Before first use | 0 | 0 | -5 |
+| First checkout | 0 | 1 | -4 |
+| First return | 1 | 0 | -4 |
+| Second checkout | 0 | 1 | -4 |
+| Second return | 1 | 0 | -4 |
+
+In this run, SQLAlchemy reports overflow relative to the configured size. One open connection minus five slots gives -4. This is normal. A positive value means the pool has grown beyond five. The script disposes of the engine after the last snapshot.
+
+### Node.js comparison
+
+| Node.js with pg | SQLAlchemy asyncio |
+| --- | --- |
+| Create one shared `new Pool({ max: 7 })` | Create one engine with five regular slots and two overflow slots |
+| `await pool.connect()` | Enter `async with engine.connect()` |
+| `client.release()` in `finally` | Exit the context manager |
+| `await pool.end()` | `await engine.dispose()` |
+
+Both examples allow seven concurrent borrowers. SQLAlchemy also lets us specify how many idle connections to retain.
+
+### Production considerations
+
+- Reuse an engine across requests within each worker. Calling the engine builder per request would create independent pools and lose reuse.
+- Budget across workers and replicas. Four workers with one engine each could use 28 connections. Leave room for administrative access and other applications within the database limit.
+- Hold a connection only while doing database work. Return it before waiting for a caller to speak or an external service to respond.
+- Measure checkout wait times, timeout counts and database load before raising limits. The sequential demo checks reuse only. It does not simulate saturation or force disconnects.
+
 ## Interview practice
+
+**Does a size of five open five connections at startup?** No. Connections open on demand. This demonstration uses only one.
+
+**What happens to an eighth simultaneous caller?** It waits for a return. If all seven connections stay busy for five seconds, checkout times out.
+
+**Why might two successful checkouts use different connections?** Another caller may borrow the first connection, or pre-ping may replace a stale one.
 
 **Why use both SQLAlchemy and asyncpg?** SQLAlchemy manages connections and statement execution. asyncpg exchanges protocol messages with PostgreSQL.
 
