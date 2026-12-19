@@ -29,4 +29,5 @@ credentials*.json
 *.p12
 *.pfx
 
-docs/
+/docs/*
+!/docs/phase02-database.md

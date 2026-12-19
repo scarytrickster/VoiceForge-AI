@@ -2,7 +2,7 @@
 
 VoiceForge AI aims to support text chat, browser voice and phone calls with shared conversation memory, tool calling and configurable business integrations. Restaurant reservations are the first planned use case.
 
-**Phase 1 is complete.** The API offers a liveness check, typed configuration and an automated test. Database, chatbot, voice and telephone features are pending.
+**Phase 2 covers database connectivity.** With a Neon URL in `DATABASE_URL`, run `uv run python -m scripts.test_database` to check PostgreSQL access. The API's health endpoint remains independent of PostgreSQL. See the [database guide](docs/phase02-database.md) for the connection workflow and TLS settings.
 
 ## Run locally
 
