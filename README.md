@@ -1,0 +1,31 @@
+# VoiceForge AI
+
+VoiceForge AI aims to support text chat, browser voice and phone calls with shared conversation memory, tool calling and configurable business integrations. Restaurant reservations are the first planned use case.
+
+**Phase 1 is complete.** The API offers a liveness check, typed configuration and an automated test. Database, chatbot, voice and telephone features are pending.
+
+## Run locally
+
+Install uv and run these commands in the repository root. uv uses the Python 3.11 pin and creates a local virtual environment.
+
+```powershell
+uv sync --locked
+uv run pytest -q
+uv run uvicorn app.main:app --reload
+```
+
+Defaults work without a configuration file. To customize them, copy `.env.example` to `.env` if you have no local file, edit it and restart the server. Keep debug mode off in production. Use reload only during development.
+
+Open [Swagger UI](http://127.0.0.1:8000/docs) or check [GET /health](http://127.0.0.1:8000/health) from a second PowerShell terminal.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/health
+```
+
+The default HTTP 200 response contains the following JSON.
+
+```json
+{"status":"healthy","service":"voiceforge-ai","version":"0.1.0"}
+```
+
+Stop the server with Ctrl+C. See the [Phase 1 guide](docs/phase01-foundation.md) for the request flow, configuration and interview practice.

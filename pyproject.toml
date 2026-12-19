@@ -1,7 +1,7 @@
 [project]
 name = "voiceforge-ai"
 version = "0.1.0"
-description = "Add your description here"
+description = "VoiceForge AI conversational platform API"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,9 +10,12 @@ dependencies = [
     "uvicorn[standard]>=0.58.0",
 ]
 
-[project.scripts]
-voiceforge-ai = "voiceforge_ai:main"
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
 
-[build-system]
-requires = ["uv_build>=0.12.18,<0.13.0"]
-build-backend = "uv_build"
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

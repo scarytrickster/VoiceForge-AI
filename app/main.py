@@ -1,14 +1,18 @@
 from fastapi import FastAPI
 
+from app.core.config import settings
+
 app = FastAPI(
-    title="VoiceForge AI",
-    version="0.1.0"
+    title=settings.app_name,
+    version=settings.app_version,
+    debug=settings.debug,
 )
 
 
 @app.get("/health")
-async def health_check():
+async def health_check() -> dict[str, str]:
     return {
         "status": "healthy",
-        "service": "voiceforge-ai"
+        "service": settings.service_name,
+        "version": app.version,
     }

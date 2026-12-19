@@ -8,3 +8,25 @@ wheels/
 
 # Virtual environments
 .venv
+venv/
+env/
+.venv-*/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+secrets/
+secrets.json
+credentials*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+docs/
