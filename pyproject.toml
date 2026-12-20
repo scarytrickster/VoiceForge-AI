@@ -5,6 +5,7 @@ description = "VoiceForge AI conversational platform API"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.168.3",
     "pydantic-settings>=2.16.4",

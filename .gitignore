@@ -31,3 +31,4 @@ credentials*.json
 
 /docs/*
 !/docs/phase02-database.md
+!/docs/phase03-database-models.md

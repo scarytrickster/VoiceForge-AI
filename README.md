@@ -6,6 +6,8 @@ VoiceForge AI aims to support text chat, browser voice and phone calls with shar
 
 ## Run locally
 
+See the [Phase 3 model and migration guide](docs/phase03-database-models.md) for the schema, database target checks and migration workflow.
+
 Install uv and run these commands in the repository root. uv uses the Python 3.11 pin and creates a local virtual environment.
 
 ```powershell
