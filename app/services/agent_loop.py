@@ -1,13 +1,15 @@
 from app.llm.provider import ChatMessage, Completion, LLMProvider, TokenUsage, ToolResult, TurnMessage
 from app.tools.dispatcher import ToolError, dispatch
 from app.tools.registry import TOOLS
+from app.tools.reservations import ToolContext
 
 MAX_ITERATIONS = 5
 MAX_TOOL_CALLS = 6
 
 
 async def run_agent(
-    provider: LLMProvider, messages: list[ChatMessage], allowed: frozenset[str]
+    provider: LLMProvider, messages: list[ChatMessage], allowed: frozenset[str],
+    context: ToolContext | None = None,
 ) -> Completion:
     """Keep intermediate requests and results private to this single turn."""
     history: list[TurnMessage] = list(messages)
@@ -35,7 +37,7 @@ async def run_agent(
         seen_ids.update(ids)
         history.append(reply)
         for call in reply.calls:
-            output = await dispatch(call.name, call.arguments, allowed)
+            output = await dispatch(call.name, call.arguments, allowed, context)
             history.append(ToolResult(call.id, output))
 
     raise ToolError("Tool execution limit reached")

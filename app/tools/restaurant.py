@@ -1,19 +1,12 @@
-"""Local fictional fixtures. No restaurant systems are contacted."""
+"""Fictional restaurant details and the schedule used by reservations."""
 
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from app.core.restaurant import HOURS, LOCAL_ZONE
+
 RESTAURANT = "Moonrise Mango (fictional demo)"
-HOURS = {
-    "monday": "Closed",
-    "tuesday": "12:00–21:00",
-    "wednesday": "12:00–21:00",
-    "thursday": "12:00–21:00",
-    "friday": "12:00–22:00",
-    "saturday": "11:00–22:00",
-    "sunday": "11:00–20:00",
-}
 
 
 class HoursInput(BaseModel):
@@ -30,7 +23,7 @@ class DetailsInput(BaseModel):
 async def get_restaurant_hours(day: str) -> dict:
     return {
         "restaurant": RESTAURANT,
-        "timezone": "Asia/Kolkata",
+        "timezone": LOCAL_ZONE.key,
         "hours": HOURS.copy() if day == "all" else {day: HOURS[day]},
     }
 

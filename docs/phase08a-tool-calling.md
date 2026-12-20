@@ -1,5 +1,7 @@
 # Phase 8A | Local function calling with TableTalk
 
+This guide describes the original two read-only tools. [Phase 8B](phase08b-reservations.md) extends the registry with availability, pending requests and reservation lookup. Confirmation and cancellation remain outside the tool registry.
+
 TableTalk can look up two facts about **Moonrise Mango**, a fictional restaurant. The fixtures are local Python data. No real restaurant is contacted, and there is no function for creating or changing a booking.
 
 ## Try it in Swagger

@@ -37,3 +37,4 @@ credentials*.json
 !/docs/phase06-llm-integration.md
 !/docs/phase07-streaming.md
 !/docs/phase08a-tool-calling.md
+!/docs/phase08b-reservations.md
