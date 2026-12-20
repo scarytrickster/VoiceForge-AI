@@ -16,8 +16,11 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.api.chat import get_provider
 from app.db.database import create_session_factory
+from app.llm.provider import Completion, ProviderError
 from app.main import app
+from app.services.chat import HISTORY_LIMIT
 
 URL = "/api/v1/conversations"
 
@@ -46,6 +49,7 @@ async def test_conversation_postgres(monkeypatch):
                 agent_id = await check_history(client)
                 for close_first in (True, False):
                     await check_race(client, engine, agent_id, close_first)
+                await check_chat(client, engine, agent_id, monkeypatch)
         finally:
             await engine.dispose()
 
@@ -87,6 +91,41 @@ async def check_history(client):
     rejected = await client.post(URL, json={"agent_id": ids[1], "channel": "chat"})
     assert rejected.status_code == 409
     return ids[0]
+
+
+async def check_chat(client, engine, agent_id, monkeypatch):
+    created = await client.post(URL, json={"agent_id": agent_id, "channel": "chat"})
+    path = f"{URL}/{created.json()['id']}"
+    history = path + "/messages"
+    for i in range(HISTORY_LIMIT + 1):
+        assert (await client.post(history, json={"content": str(i)})).status_code == 201
+
+    class FakeProvider:
+        async def generate(self, messages):
+            assert engine.pool.checkedout() == 0
+            incoming = messages[-1]["content"]
+            # A separate request must already see the committed user message.
+            saved = (await client.get(history + "?limit=100")).json()
+            assert saved[-1]["content"] == incoming
+            assert messages[1:] == [
+                {"role": row["role"], "content": row["content"]}
+                for row in saved[-HISTORY_LIMIT - 1:]
+            ]
+            if incoming == "Fail":
+                raise ProviderError
+            if incoming == "Close":
+                async with asyncio.timeout(3):
+                    assert (await client.post(path + "/close")).status_code == 200
+            return Completion("Hello!")
+
+    monkeypatch.setitem(app.dependency_overrides, get_provider, FakeProvider)
+    for content, status in [("Hi", 200), ("Fail", 502), ("Close", 409)]:
+        response = await client.post(path + "/chat", json={"content": content})
+        assert response.status_code == status
+    saved = (await client.get(history + "?limit=100")).json()
+    assert [(m["role"], m["content"]) for m in saved[HISTORY_LIMIT + 1:]] == [
+        ("user", "Hi"), ("assistant", "Hello!"), ("user", "Fail"), ("user", "Close")
+    ]
 
 
 async def wait_for_blocked_queries(connection, count):

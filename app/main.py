@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.agents import router as agents_router
+from app.api.chat import router as chat_router
 from app.api.conversations import router as conversations_router
 from app.api.dependencies import require_loopback
 from app.api.messages import router as messages_router
@@ -49,6 +50,7 @@ if settings.environment == "development":
     local_api.include_router(agents_router)
     local_api.include_router(conversations_router)
     local_api.include_router(messages_router)
+    local_api.include_router(chat_router)
     app.include_router(local_api)
 
 

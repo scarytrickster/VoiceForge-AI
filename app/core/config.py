@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     max_overflow: int = Field(default=2, ge=0)
     pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
     pool_pre_ping: bool = True
+    groq_api_key: SecretStr | None = None
+    groq_model: str = ""
 
 
 settings = Settings()
