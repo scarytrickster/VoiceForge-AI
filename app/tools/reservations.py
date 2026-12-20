@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.restaurant import LOCAL_ZONE, schedule_for
 from app.schemas.reservations import SlotRequest
 from app.services import reservations
 
@@ -22,7 +23,7 @@ class ReservationLookup(BaseModel):
 
 async def check_availability(context: ToolContext, inputs: SlotRequest) -> dict:
     result = await reservations.check_availability(context.db, context.conversation_id, inputs)
-    return result.model_dump(mode="json")
+    return {**result.model_dump(mode="json"), **schedule_for(result.starts_at.astimezone(LOCAL_ZONE).date())}
 
 
 async def prepare_reservation(context: ToolContext, inputs: SlotRequest) -> dict:

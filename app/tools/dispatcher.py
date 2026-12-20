@@ -3,10 +3,15 @@ import asyncio
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.core.timing import timing
 from app.tools.registry import TOOLS
 from app.tools.reservations import ToolContext
 
 TOOL_TIMEOUT = 2.0
+
+
+class ToolTimeout(TimeoutError):
+    pass
 
 
 class ToolError(Exception):
@@ -27,13 +32,14 @@ async def dispatch(
     try:
         async with asyncio.timeout(TOOL_TIMEOUT):
             if tool.needs_context:
-                return await tool.handler(context, inputs)
+                with timing("db." + name):
+                    return await tool.handler(context, inputs)
             return await tool.handler(**inputs.model_dump())
     except HTTPException as exc:
         if tool.needs_context and exc.status_code in (404, 409, 422):
             return {"error": exc.detail}
         raise ToolError("Tool execution failed") from None
     except TimeoutError:
-        raise
+        raise ToolTimeout from None
     except Exception:
         raise ToolError("Tool execution failed") from None
