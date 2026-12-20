@@ -180,3 +180,13 @@ This is a single fictional restaurant. Locking every suitable table is intention
 **Why keep a cancelled row?** Its ID lets a retried cancellation return a meaningful result. Removing its table assignment immediately frees inventory.
 
 **Why is there no database lock during generation?** Model latency is unpredictable. Each database operation commits or rolls back before the next external call.
+
+## TableTalk calendar and timeout regression
+
+A customer was told that December 26, 2026 was Friday. It is Saturday. The hours tool previously accepted a weekday chosen by the model, so a perfectly valid tool call could look up the wrong day. The prompt also said to use ISO 8601 without distinguishing tool arguments from customer input. Each turn now supplies the restaurant-local date. For a dated question the model should supply the calendar date to the hours tool and read back its calculated weekday, hours and scheduled starts. Customers can say “Saturday at eleven for three.” Ask for clarification if the intended date is ambiguous.
+
+For example, the synthetic tool argument `{"local_date":"2026-12-26"}` returns Saturday and starts from 11:00 through 20:00 every 90 minutes in Asia/Kolkata. Only the availability tool checks inventory. Preparing a request persists a pending reservation. Confirmation still requires the user's explicit API action.
+
+A tool timeout previously surfaced as “Chat generation timed out.” The handler deadline is two seconds, each Groq request allows 25 seconds, and all model/tool rounds share 30 seconds. The same symptom therefore had several possible causes. Rejected handler calls could also consume additional rounds with fresh call IDs. The loop now stops repeated identical rejected calls, and tool deadlines have a distinct HTTP 504 detail. Schema validation failures terminate the turn. Timing logs record operation, elapsed milliseconds, exception class and iteration or allowlisted tool name, without arguments, replies or credentials. Database timings cover whole service operations including acquisition and transaction completion.
+
+A synthetic live Groq date lookup took 923 ms for its first model request, 4 ms in the hours tool and 647 ms for the final model request. It answered Saturday. This run did not reproduce the historical timeout or measure a cold Neon connection, so deadline values were retained. The disposable PostgreSQL test exercises booking and later status lookup. Run it with `uv run --locked --with pgserver python -m pytest scripts/test_reservations_postgres.py`.

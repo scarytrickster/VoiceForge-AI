@@ -136,6 +136,8 @@ async def check_tools(client, engine, path, start, monkeypatch):
                 name, args = "check_availability", slot
             elif len(outputs) == 1:
                 assert outputs[0]["available"]
+                assert outputs[0]["weekday"] == "saturday"
+                assert "11:00" in outputs[0]["scheduled_starts"]
                 name, args = "prepare_reservation", slot
             elif len(outputs) == 2:
                 assert outputs[1]["status"] == "pending"
@@ -152,4 +154,17 @@ async def check_tools(client, engine, path, start, monkeypatch):
     row = (await client.get(path)).json()[0]
     assert row["status"] == "pending" and row["id"] in response.json()["message"]["content"]
     assert (await client.get(f"{path}/{row['id']}")).json() == row
+    class Followup:
+        async def generate_with_tools(self, messages, tools):
+            if isinstance(messages[-1], ToolResult):
+                assert messages[-1].output["status"] == "pending"
+                return Completion("Your request is pending.")
+            assert any(row["id"] in m["content"] for m in messages if m["role"] == "assistant")
+            return ToolRequest((ToolCall("lookup", "get_reservation",
+                                         json.dumps({"reservation_id": row["id"]})),))
+
+    monkeypatch.setitem(app.dependency_overrides, get_provider, Followup)
+    followup = await client.post(path.removesuffix("/reservations") + "/chat",
+                                 json={"content": "What is its status?"})
+    assert followup.status_code == 200
     assert (await client.post(f"{path}/{row['id']}/cancel", json=YES)).json()["status"] == "cancelled"

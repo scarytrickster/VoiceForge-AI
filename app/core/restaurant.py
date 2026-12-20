@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 LOCAL_ZONE = ZoneInfo("Asia/Kolkata")
@@ -9,6 +9,17 @@ HOURS = {
     day: f"{hours[0]}:00–{hours[1]}:00" if hours else "Closed"
     for day, hours in zip(WEEKDAYS, SCHEDULE)
 }
+
+
+def schedule_for(day: date) -> dict:
+    weekday = WEEKDAYS[day.weekday()]
+    hours = SCHEDULE[day.weekday()]
+    starts = [] if hours is None else [
+        f"{minute // 60:02}:{minute % 60:02}"
+        for minute in range(hours[0] * 60, hours[1] * 60 - 89, 90)
+    ]
+    return {"date": day.isoformat(), "weekday": weekday, "timezone": LOCAL_ZONE.key,
+            "hours": {weekday: HOURS[weekday]}, "scheduled_starts": starts}
 
 
 def validate_slot(starts_at: datetime, now: datetime) -> None:

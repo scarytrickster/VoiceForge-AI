@@ -66,3 +66,11 @@ async def test_reservation_tool_permissions():
     with pytest.raises(ToolError):
         await dispatch("prepare_reservation", json.dumps(dict(args, conversation_id=str(uuid4()))),
                        TABLETALK_TOOLS, object())
+
+@pytest.mark.asyncio
+async def test_december_26_calendar_tool():
+    facts = await dispatch("get_restaurant_hours", '{"local_date":"2026-12-26"}', TABLETALK_TOOLS)
+    assert facts["weekday"] == "saturday"
+    assert facts["scheduled_starts"] == ["11:00", "12:30", "14:00", "15:30", "17:00", "18:30", "20:00"]
+    start = datetime(2026, 12, 26, 11, tzinfo=LOCAL_ZONE)
+    validate_slot(start, start - timedelta(days=1))
