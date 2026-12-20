@@ -89,11 +89,14 @@ async def chat(
     except ProviderError:
         raise HTTPException(502, "Chat generation failed") from None
 
-    content = reply.content.strip()
-    if not content or BOOKING_CLAIM.search(" ".join(content.split())):
-        raise HTTPException(502, "Chat provider returned an unusable response")
+    message = await save_reply(db, conversation_id, reply.content.strip())
+    return ChatResponse(message=message, usage=reply.usage)
 
+
+async def save_reply(db: AsyncSession, conversation_id: UUID, content: str) -> MessageResponse:
+    if not content.strip() or BOOKING_CLAIM.search(" ".join(content.split())):
+        raise HTTPException(502, "Chat provider returned an unusable response")
     async with db.begin():
         await lock_open_conversation(db, conversation_id)
         assistant = add_message(db, conversation_id, "assistant", content)
-    return ChatResponse(message=MessageResponse.model_validate(assistant), usage=reply.usage)
+    return MessageResponse.model_validate(assistant)

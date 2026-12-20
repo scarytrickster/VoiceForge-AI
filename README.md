@@ -8,6 +8,8 @@ VoiceForge AI aims to support text chat, browser voice and phone calls with shar
 
 For local text chat, see the [Phase 6 Groq setup and Swagger walkthrough](docs/phase06-llm-integration.md). Chat needs a migrated development database, an active agent, an open conversation and both Groq settings.
 
+To watch a reply arrive in chunks, follow the [Phase 7 SSE guide and PowerShell example](docs/phase07-streaming.md). Use either chat endpoint once per user message.
+
 See the [Phase 3 model and migration guide](docs/phase03-database-models.md) for the schema, database target checks and migration workflow.
 
 Install uv and run these commands in the repository root. uv uses the Python 3.11 pin and creates a local virtual environment.

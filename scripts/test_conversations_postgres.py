@@ -1,6 +1,7 @@
 """Run with uv run --locked --with pgserver python -m pytest scripts/test_conversations_postgres.py."""
 
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.chat import get_provider
 from app.db.database import create_session_factory
-from app.llm.provider import Completion, ProviderError
+from app.llm.provider import Completion, ProviderError, StreamChunk
 from app.main import app
 from app.services.chat import HISTORY_LIMIT
 
@@ -50,8 +51,45 @@ async def test_conversation_postgres(monkeypatch):
                 for close_first in (True, False):
                     await check_race(client, engine, agent_id, close_first)
                 await check_chat(client, engine, agent_id, monkeypatch)
+                await check_stream(client, engine, agent_id, monkeypatch)
         finally:
             await engine.dispose()
+
+
+async def check_stream(client, engine, agent_id, monkeypatch):
+    created = await client.post(URL, json={"agent_id": agent_id, "channel": "chat"})
+    path = f"{URL}/{created.json()['id']}"
+    history = path + "/messages"
+
+    class StreamingFake:
+        async def stream(self, messages):
+            incoming = messages[-1]["content"]
+            assert engine.pool.checkedout() == 0
+            yield StreamChunk("Hello")
+            saved = (await client.get(history)).json()
+            assert saved[-1]["content"] == incoming and saved[-1]["role"] == "user"
+            if incoming == "Fail":
+                raise ProviderError
+            if incoming == "Close":
+                assert (await client.post(path + "/close")).status_code == 200
+            yield StreamChunk(" there")
+
+    monkeypatch.setitem(app.dependency_overrides, get_provider, StreamingFake)
+    for content, final in [("Hi", "done"), ("Fail", "error"), ("Close", "error")]:
+        response = await client.post(path + "/chat/stream", json={"content": content})
+        assert response.status_code == 200
+        last = response.text.strip().split("\n\n")[-1]
+        assert last.startswith(f"event: {final}\n")
+        payload = json.loads(last.split("data: ")[1])
+        if content == "Hi":
+            saved = (await client.get(history)).json()
+            assert saved[-1]["id"] == payload["message_id"]
+        else:
+            assert payload["code"] == ("generation_failed" if content == "Fail" else "conversation_closed")
+    saved = (await client.get(history)).json()
+    assert [(row["role"], row["content"]) for row in saved] == [
+        ("user", "Hi"), ("assistant", "Hello there"), ("user", "Fail"), ("user", "Close")
+    ]
 
 
 async def check_history(client):

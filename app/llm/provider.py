@@ -1,3 +1,4 @@
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypedDict
 
@@ -20,8 +21,18 @@ class Completion:
     usage: TokenUsage | None = None
 
 
+@dataclass(frozen=True)
+class StreamChunk:
+    text: str = ""
+    usage: TokenUsage | None = None
+
+
 class LLMProvider(Protocol):
     async def generate(self, messages: list[ChatMessage]) -> Completion: ...
+
+    def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[StreamChunk, None]:
+        """Exhaust normally only after a complete reply. Raise on interruption."""
+        ...
 
 
 class ProviderError(Exception):
