@@ -33,3 +33,4 @@ credentials*.json
 !/docs/phase02-database.md
 !/docs/phase03-database-models.md
 !/docs/phase04-agent-management.md
+!/docs/phase05-conversations.md

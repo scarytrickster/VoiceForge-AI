@@ -4,11 +4,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.agents import router as agents_router
+from app.api.conversations import router as conversations_router
+from app.api.dependencies import require_loopback
+from app.api.messages import router as messages_router
 from app.core.config import settings
 from app.db.database import create_database_engine, create_session_factory
 from app.db.dependencies import get_db
@@ -42,7 +45,11 @@ app = FastAPI(
 )
 
 if settings.environment == "development":
-    app.include_router(agents_router, prefix="/api/v1")
+    local_api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_loopback)])
+    local_api.include_router(agents_router)
+    local_api.include_router(conversations_router)
+    local_api.include_router(messages_router)
+    app.include_router(local_api)
 
 
 @app.get("/health")
