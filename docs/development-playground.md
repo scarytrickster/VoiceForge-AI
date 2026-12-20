@@ -113,3 +113,17 @@ uv run --locked --with pgserver --with playwright python -m pytest scripts/test_
 ```
 
 The browser test starts FastAPI on loopback with disposable PostgreSQL and a fake chat provider. It exercises agent editing, history restoration, both reply modes, cancellation, errors, safe text rendering, mobile navigation and a stream split into individual bytes.
+
+## Restaurant reservations
+
+The reservation panel belongs to the selected conversation. Open it, choose a party size from 1 to 8, a date, and a start time in **Asia/Kolkata**. Monday is closed. Other days offer 90-minute slots that fit within the restaurant's published hours. The browser sends an offset-aware timestamp such as `2030-01-05T11:00:00+05:30`; the server validates the slot again and stores its UTC equivalent.
+
+1. Select the configured TableTalk agent and start a conversation. The server returns a 404 for reservation history under other agents, which the panel explains without interrupting chat.
+2. Select a future slot and choose **Check availability**. This only reports current availability and does not hold a table.
+3. Choose **Prepare reservation**. The new row appears as **Pending** and does not yet claim a table.
+4. Choose **Confirm booking** on that row. The request sends `{ "confirm": true }`; the server chooses a free table and the row becomes **Confirmed**.
+5. Choose **Cancel reservation** to release the table. The row becomes **Cancelled**. Reload the page to see the saved status again.
+
+The form also shows a clear message when no suitable table is free or a different party size already occupies this conversation's slot. Server responses remain authoritative because availability can change between checking and confirming. Confirmation can return a conflict after an earlier availability check if another request books the last table. The panel reloads reservation history after every operation. Booking and cancellation require the user's button action. LLM tools can only check or prepare reservations.
+
+The browser creates text nodes for status and details, so API data is never injected as raw HTML. No credentials are sent to the browser. The schedule is mirrored in the form for convenient choices, while the backend owns the actual validation and booking rules. If restaurant hours change, update both the server schedule and these options. Reservation history is scoped to the selected conversation.

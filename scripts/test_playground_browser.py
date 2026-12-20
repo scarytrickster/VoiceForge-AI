@@ -2,8 +2,10 @@
 
 import asyncio
 import socket
+from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import UUID
 
 import pgserver
 import pytest
@@ -13,9 +15,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.chat import get_provider
+from app.core.config import settings
+from app.core.restaurant import LOCAL_ZONE
 from app.db.database import create_session_factory
 from app.llm.provider import Completion, ProviderError, StreamChunk, TokenUsage
 from app.main import app
+from scripts.seed_tables import seed_tables
 from scripts.test_conversations_postgres import migrate
 
 
@@ -40,7 +45,10 @@ async def test_browser(monkeypatch):
         try:
             async with engine.begin() as db:
                 await db.run_sync(migrate)
-            monkeypatch.setattr(app.state, "session_factory", create_session_factory(engine),
+            factory = create_session_factory(engine)
+            async with factory() as db:
+                await seed_tables(db)
+            monkeypatch.setattr(app.state, "session_factory", factory,
                                 raising=False)
             monkeypatch.setitem(app.dependency_overrides, get_provider, FakeChat)
             with socket.socket() as sock:
@@ -61,7 +69,7 @@ async def test_browser(monkeypatch):
                         errors = []
                         page.on("pageerror", lambda error: errors.append(str(error)))
                         await page.goto(f"http://127.0.0.1:{sock.getsockname()[1]}/playground")
-                        await exercise(page)
+                        await exercise(page, monkeypatch)
                         assert not errors
                         await browser.close()
                 finally:
@@ -71,7 +79,7 @@ async def test_browser(monkeypatch):
             await engine.dispose()
 
 
-async def exercise(page):
+async def exercise(page, monkeypatch):
     await expect(page.locator("#action")).to_have_text("Create agent")
     await page.click("#action")
     await page.fill("#name", "Guide")
@@ -82,6 +90,32 @@ async def exercise(page):
     await page.click("#save")
     await page.click("#newChat")
     await expect(page.locator("#title")).to_have_text("Chat with Local guide")
+    monkeypatch.setattr(settings, "tabletalk_agent_id", UUID(await page.locator("#agents").input_value()))
+    await page.click("#reload")
+    await page.locator("#reservationPanel summary").click()
+    saturday = datetime.now(LOCAL_ZONE) + timedelta(days=7 + (5 - datetime.now(LOCAL_ZONE).weekday()) % 7)
+    await page.fill("#reservationDate", saturday.date().isoformat())
+    await page.select_option("#reservationTime", "11:00")
+    await page.fill("#partySize", "8")
+    await page.click("#checkAvailability")
+    await expect(page.locator("#reservationNotice")).to_contain_text("suitable table is available")
+    await page.click("#prepareReservation")
+    await expect(page.locator(".reservation-status")).to_have_text("pending")
+    await page.get_by_role("button", name="Confirm booking").click()
+    await expect(page.locator(".reservation-status")).to_have_text("confirmed")
+    await page.click("#checkAvailability")
+    await expect(page.locator("#reservationNotice")).to_contain_text("No suitable table")
+    await page.fill("#partySize", "7")
+    await page.click("#prepareReservation")
+    await expect(page.locator("#reservationNotice")).to_contain_text("different party size")
+    await page.get_by_role("button", name="Cancel reservation").click()
+    await expect(page.locator(".reservation-status")).to_have_text("cancelled")
+    await page.click("#checkAvailability")
+    await expect(page.locator("#reservationNotice")).to_contain_text("suitable table is available")
+    await page.reload()
+    await page.locator("#reservationPanel summary").click()
+    await expect(page.locator(".reservation-status")).to_have_text("cancelled")
+    monkeypatch.setattr(settings, "tabletalk_agent_id", None)
 
     async def send(text):
         await page.fill("#input", text)

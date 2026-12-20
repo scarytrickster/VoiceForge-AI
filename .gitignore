@@ -36,8 +36,6 @@ credentials*.json
 !/docs/phase05-conversations.md
 !/docs/phase06-llm-integration.md
 !/docs/phase07-streaming.md
-<<<<<<< HEAD
 !/docs/development-playground.md
-=======
 !/docs/phase08a-tool-calling.md
->>>>>>> main
+!/docs/phase08b-reservations.md

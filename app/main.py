@@ -14,6 +14,7 @@ from app.api.conversations import router as conversations_router
 from app.api.dependencies import require_loopback
 from app.api.messages import router as messages_router
 from app.api.playground import router as playground_router
+from app.api.reservations import router as reservations_router
 from app.core.config import settings
 from app.db.database import create_database_engine, create_session_factory
 from app.db.dependencies import get_db
@@ -53,6 +54,7 @@ if settings.environment == "development":
     local_api.include_router(conversations_router)
     local_api.include_router(messages_router)
     local_api.include_router(chat_router)
+    local_api.include_router(reservations_router)
     app.include_router(local_api)
 
 

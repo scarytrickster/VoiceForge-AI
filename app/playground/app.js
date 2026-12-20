@@ -93,7 +93,7 @@ function syncControls() {
 }
 
 const restaurantZone = "Asia/Kolkata";
-const restaurantHours = [null, null, [12, 21], [12, 21], [12, 21], [12, 22], [11, 22], [11, 20]];
+const restaurantHours = [[11, 20], null, [12, 21], [12, 21], [12, 21], [12, 22], [11, 22]];
 
 function restaurantToday() {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
@@ -109,7 +109,7 @@ function updateReservationTimes() {
   select.replaceChildren();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
   const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-  const hours = restaurantHours[weekday + 1];
+  const hours = restaurantHours[weekday];
   if (!hours) {
     select.add(new Option("Closed on Mondays", ""));
     return;
@@ -145,6 +145,9 @@ function slotPayload() {
 function reservationMessage(error) {
   if (error.status === 409 && /available|taken|conflict/i.test(error.message)) {
     return "No suitable table is available for this slot. Choose another time or party size.";
+  }
+  if (error.status === 409 && /different party/i.test(error.message)) {
+    return "This conversation already has a reservation for that time with a different party size.";
   }
   return error.message;
 }
