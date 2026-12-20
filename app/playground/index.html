@@ -48,6 +48,22 @@
       <label class="toggle"><input id="stream" type="checkbox" role="switch" checked>Streaming</label>
       <button class="icon" id="reload" title="Refresh agents and history" aria-label="Refresh"><svg><use href="#refresh"/></svg></button>
     </header>
+    <details id="reservationPanel" class="reservation-panel width" hidden>
+      <summary>Restaurant reservations <span>Asia/Kolkata · 90-minute slots</span></summary>
+      <div class="reservation-content">
+        <form id="reservationForm">
+          <label>Party size<input id="partySize" type="number" min="1" max="8" step="1" value="2" required></label>
+          <label>Date<input id="reservationDate" type="date" required></label>
+          <label>Start time<select id="reservationTime" required></select></label>
+          <div class="reservation-actions">
+            <button id="checkAvailability" type="button">Check availability</button>
+            <button id="prepareReservation" class="primary" type="submit">Prepare reservation</button>
+          </div>
+        </form>
+        <p id="reservationNotice" role="status" aria-live="polite"></p>
+        <div id="reservationList" aria-label="Reservations for this conversation"></div>
+      </div>
+    </details>
     <section id="thread" aria-label="Chat history" tabindex="0">
       <div id="welcome">
         <svg id="art" viewBox="0 0 380 110" aria-hidden="true">
