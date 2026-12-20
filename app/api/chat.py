@@ -65,7 +65,7 @@ async def send_stream(
     db: Database,
     provider: Annotated[LLMProvider, Depends(get_provider)],
 ) -> ChatStreamResponse:
-    messages = await prepare_turn(db, conversation_id, data)
+    messages, _ = await prepare_turn(db, conversation_id, data, streaming=True)
     factory = getattr(request.app.state, "session_factory", None)
     if factory is None:
         raise HTTPException(503, "Database unavailable")

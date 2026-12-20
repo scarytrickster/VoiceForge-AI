@@ -15,6 +15,7 @@ from app.db.models import Agent, Conversation, Message
 from app.llm.groq import GroqProvider
 from app.llm.provider import (
     Completion, ProviderError, ProviderNotConfigured, ProviderRateLimited, TokenUsage,
+    ToolCall, ToolRequest,
 )
 from app.main import app
 from app.services import chat
@@ -151,6 +152,44 @@ async def test_missing_configuration(monkeypatch):
     monkeypatch.setattr(settings, "groq_api_key", None)
     with pytest.raises(ProviderNotConfigured):
         await GroqProvider().generate([])
+
+
+@pytest.mark.parametrize("name,arguments", [
+    ("get_restaurant_hours", '{"day":"someday"}'),
+    ("reserve_table", '{"private":"hidden"}'),
+])
+async def test_rejected_tool_never_saves_an_answer(
+    client, provider, db, monkeypatch, name, arguments
+):
+    agent_id = uuid4()
+    monkeypatch.setattr(settings, "tabletalk_agent_id", agent_id)
+    db.get.side_effect = [
+        Conversation(id=ID, agent_id=agent_id, status="open"),
+        Agent(id=agent_id, is_active=True, system_prompt="Be helpful"),
+    ]
+    provider.generate_with_tools = AsyncMock(
+        return_value=ToolRequest((ToolCall("call", name, arguments),))
+    )
+    async with client:
+        response = await client.post(URL, json={"content": "Hello"})
+    assert response.status_code == 502 and "hidden" not in response.text
+    db.add.assert_called_once()
+    assert db.add.call_args.args[0].role == "user"
+    assert not provider.calls
+
+
+async def test_streaming_tool_agent_rejected_before_save(client, db, monkeypatch):
+    agent_id = uuid4()
+    monkeypatch.setattr(settings, "tabletalk_agent_id", agent_id)
+    db.get.side_effect = [
+        Conversation(id=ID, agent_id=agent_id, status="open"),
+        Agent(id=agent_id, is_active=True, system_prompt="Be helpful"),
+    ]
+    async with client:
+        response = await client.post(URL + "/stream", json={"content": "Hi"})
+    assert response.status_code == 409
+    assert "Streaming" in response.json()["detail"]
+    db.add.assert_not_called()
 
 
 @pytest.mark.parametrize("status,error", [
