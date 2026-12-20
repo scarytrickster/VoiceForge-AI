@@ -18,8 +18,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.api.chat import get_provider
+from app.core.config import settings
 from app.db.database import create_session_factory
-from app.llm.provider import Completion, ProviderError, StreamChunk
+from app.llm.provider import Completion, ProviderError, StreamChunk, ToolCall, ToolRequest, ToolResult
 from app.main import app
 from app.services.chat import HISTORY_LIMIT
 
@@ -52,8 +53,47 @@ async def test_conversation_postgres(monkeypatch):
                     await check_race(client, engine, agent_id, close_first)
                 await check_chat(client, engine, agent_id, monkeypatch)
                 await check_stream(client, engine, agent_id, monkeypatch)
+                await check_tools(client, engine, monkeypatch)
         finally:
             await engine.dispose()
+
+
+async def check_tools(client, engine, monkeypatch):
+    agent = await client.post("/api/v1/agents", json={"name": "TableTalk", "system_prompt": "Help"})
+    agent_id = agent.json()["id"]
+    created = await client.post(URL, json={"agent_id": agent_id, "channel": "chat"})
+    path = f"{URL}/{created.json()['id']}"
+
+    class ToolFake:
+        async def generate(self, messages):
+            return Completion("Ordinary chat")
+
+        async def generate_with_tools(self, messages, tools):
+            assert engine.pool.checkedout() == 0
+            if isinstance(messages[-1], ToolResult):
+                assert messages[-1].output["hours"] == {"monday": "Closed"}
+                return Completion("Fictional demo: closed on Monday.")
+            assert all(isinstance(message, dict) for message in messages)
+            if messages[-1]["content"] == "Fail":
+                raise ProviderError
+            return ToolRequest((ToolCall("hours", "get_restaurant_hours", '{"day":"monday"}'),))
+
+    monkeypatch.setitem(app.dependency_overrides, get_provider, ToolFake)
+    monkeypatch.setattr(settings, "tabletalk_agent_id", None)
+    ordinary = await client.post(path + "/chat", json={"content": "Hi"})
+    assert ordinary.json()["message"]["content"] == "Ordinary chat"
+    monkeypatch.setattr(settings, "tabletalk_agent_id", UUID(agent_id))
+    assert (await client.post(path + "/chat/stream", json={"content": "Stream"})).status_code == 409
+    response = await client.post(path + "/chat", json={"content": "Monday?"})
+    assert response.json()["message"]["content"] == "Fictional demo: closed on Monday."
+    failure = await client.post(path + "/chat", json={"content": "Fail"})
+    assert failure.status_code == 502
+    history = (await client.get(path + "/messages")).json()
+    assert [(row["role"], row["content"]) for row in history] == [
+        ("user", "Hi"), ("assistant", "Ordinary chat"),
+        ("user", "Monday?"), ("assistant", "Fictional demo: closed on Monday."),
+        ("user", "Fail"),
+    ]
 
 
 async def check_stream(client, engine, agent_id, monkeypatch):

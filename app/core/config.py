@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,6 +19,7 @@ class Settings(BaseSettings):
     pool_pre_ping: bool = True
     groq_api_key: SecretStr | None = None
     groq_model: str = ""
+    tabletalk_agent_id: UUID | None = None
 
 
 settings = Settings()

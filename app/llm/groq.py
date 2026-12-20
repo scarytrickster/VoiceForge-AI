@@ -1,5 +1,7 @@
+import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 
 from groq import APIStatusError, APITimeoutError, AsyncGroq, RateLimitError
 from groq.types.completion_usage import CompletionUsage
@@ -13,7 +15,31 @@ from app.llm.provider import (
     ProviderRateLimited,
     StreamChunk,
     TokenUsage,
+    ToolCall,
+    ToolRequest,
+    ToolResult,
+    TurnMessage,
 )
+from app.tools.registry import ToolDefinition
+
+
+def _wire_message(message: TurnMessage) -> dict:
+    if isinstance(message, ToolRequest):
+        return {
+            "role": "assistant",
+            "tool_calls": [
+                {"id": call.id, "type": "function",
+                 "function": {"name": call.name, "arguments": call.arguments}}
+                for call in message.calls
+            ],
+        }
+    if isinstance(message, ToolResult):
+        return {
+            "role": "tool",
+            "tool_call_id": message.call_id,
+            "content": json.dumps(message.output, ensure_ascii=False),
+        }
+    return dict(message)
 
 
 def _usage(usage: CompletionUsage | None) -> TokenUsage | None:
@@ -61,6 +87,35 @@ class GroqProvider:
             if choice.finish_reason != "stop" or not isinstance(content, str):
                 raise ProviderError
             return Completion(content=content, usage=_usage(result.usage))
+
+    async def generate_with_tools(
+        self, messages: list[TurnMessage], tools: list[ToolDefinition]
+    ) -> Completion | ToolRequest:
+        async with self._client() as client:
+            result = await client.chat.completions.create(
+                model=settings.groq_model.strip(),
+                messages=[_wire_message(message) for message in messages],
+                tools=[{"type": "function", "function": asdict(tool)} for tool in tools],
+                tool_choice="auto",
+                max_completion_tokens=1024,
+            )
+            choice = result.choices[0]
+            usage = _usage(result.usage)
+            calls = choice.message.tool_calls
+            if choice.finish_reason == "tool_calls" and calls:
+                parsed = []
+                for call in calls:
+                    if call.type != "function" or not all(
+                        isinstance(value, str) and value.strip()
+                        for value in (call.id, call.function.name, call.function.arguments)
+                    ):
+                        raise ProviderError
+                    parsed.append(ToolCall(call.id, call.function.name, call.function.arguments))
+                return ToolRequest(tuple(parsed), usage)
+            content = choice.message.content
+            if choice.finish_reason != "stop" or calls or not isinstance(content, str):
+                raise ProviderError
+            return Completion(content, usage)
 
     def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[StreamChunk, None]:
         # Run configuration validation before StreamingResponse sends HTTP headers.
