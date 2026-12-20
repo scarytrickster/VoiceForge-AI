@@ -8,6 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.agents import router as agents_router
 from app.core.config import settings
 from app.db.database import create_database_engine, create_session_factory
 from app.db.dependencies import get_db
@@ -39,6 +40,9 @@ app = FastAPI(
     version=settings.app_version,
     debug=settings.debug,
 )
+
+if settings.environment == "development":
+    app.include_router(agents_router, prefix="/api/v1")
 
 
 @app.get("/health")
