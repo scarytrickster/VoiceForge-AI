@@ -13,6 +13,7 @@ from app.api.chat import router as chat_router
 from app.api.conversations import router as conversations_router
 from app.api.dependencies import require_loopback
 from app.api.messages import router as messages_router
+from app.api.playground import router as playground_router
 from app.core.config import settings
 from app.db.database import create_database_engine, create_session_factory
 from app.db.dependencies import get_db
@@ -46,6 +47,7 @@ app = FastAPI(
 )
 
 if settings.environment == "development":
+    app.include_router(playground_router, dependencies=[Depends(require_loopback)])
     local_api = APIRouter(prefix="/api/v1", dependencies=[Depends(require_loopback)])
     local_api.include_router(agents_router)
     local_api.include_router(conversations_router)

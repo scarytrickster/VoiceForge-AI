@@ -6,6 +6,8 @@ VoiceForge AI aims to support text chat, browser voice and phone calls with shar
 
 ## Run locally
 
+Open the [development playground](http://127.0.0.1:8000/playground) after starting FastAPI to manage agents, switch conversations and test chat in either response mode. See the [playground guide](docs/development-playground.md) for setup, browser tests and cancellation behavior.
+
 For local text chat, see the [Phase 6 Groq setup and Swagger walkthrough](docs/phase06-llm-integration.md). Chat needs a migrated development database, an active agent, an open conversation and both Groq settings.
 
 To watch a reply arrive in chunks, follow the [Phase 7 SSE guide and PowerShell example](docs/phase07-streaming.md). Use either chat endpoint once per user message.

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Playground · VoiceForge AI</title>
+  <link rel="stylesheet" href="/playground/style.css">
+  <script type="module" src="/playground/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="wave" viewBox="0 0 24 24"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-7v4" stroke-width="2.4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m15 5 4 4m-16 12 5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Z"/></symbol>
+    <symbol id="bot" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="13" rx="4"/><path d="M12 7V3h-2M9 13v1m6-1v1M2 12v3m20-3v3"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M20 12a8.5 8.5 0 0 1-12 7.7L3 21l1.4-5A8.5 8.5 0 1 1 20 12Z"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9 0h7"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 4v6h-6m6 0A8.5 8.5 0 1 0 20 15"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="bolt" viewBox="0 0 24 24"><path d="M14 2 4 14h7l-1 8 10-12h-7Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="tokens" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  </svg>
+  <button id="shade" aria-label="Dismiss sidebar" hidden></button>
+  <aside id="sidebar">
+    <div class="brand"><span class="logo"><svg><use href="#wave"/></svg></span>VoiceForge<span>AI</span>
+      <button id="hideMenu" class="icon mobile" aria-label="Close sidebar"><svg><use href="#cross"/></svg></button>
+    </div>
+    <div class="row">
+      <label for="agents" class="caption">Agent</label>
+      <button id="add" class="link"><svg><use href="#plus"/></svg>Create agent</button>
+    </div>
+    <div class="agent-row">
+      <div class="select"><svg><use href="#bot"/></svg><select id="agents" aria-label="Agent"></select></div>
+      <button id="editAgent" class="icon" title="Edit agent" aria-label="Edit agent"><svg><use href="#edit"/></svg></button>
+    </div>
+    <button class="primary" id="newChat"><svg><use href="#plus"/></svg>New conversation</button>
+    <div class="row"><h2 class="caption">Conversations</h2><span id="count"></span></div>
+    <nav id="conversations" aria-label="Previous conversations"></nav>
+    <footer><svg><use href="#terminal"/></svg>Local development</footer>
+  </aside>
+  <main>
+    <header>
+      <button id="menu" class="icon mobile" aria-label="Open sidebar"><svg><use href="#panel"/></svg></button>
+      <h1>Playground</h1>
+      <label class="toggle"><input id="stream" type="checkbox" role="switch" checked>Streaming</label>
+      <button class="icon" id="reload" title="Refresh agents and history" aria-label="Refresh"><svg><use href="#refresh"/></svg></button>
+    </header>
+    <section id="thread" aria-label="Chat history" tabindex="0">
+      <div id="welcome">
+        <svg id="art" viewBox="0 0 380 110" aria-hidden="true">
+          <defs><linearGradient id="ink"><stop stop-color="#8466ed" stop-opacity="0"/><stop offset=".28" stop-color="#7451ed"/><stop offset=".65" stop-color="#8857ef"/><stop offset="1" stop-color="#6384fc" stop-opacity="0"/></linearGradient></defs>
+        </svg>
+        <h2 id="title">Loading playground…</h2>
+        <p id="hint"></p>
+        <button id="action" class="primary" hidden></button>
+      </div>
+      <div id="messages" class="width"></div>
+    </section>
+    <div class="dock width">
+      <div id="notice" role="status" aria-live="polite"></div>
+      <form id="composer">
+        <textarea id="input" rows="2" aria-label="Message" placeholder="Type a message…" required></textarea>
+        <div class="row">
+          <small>Enter to send <span>·</span> Shift + Enter for a new line</small>
+          <button id="send" class="primary">Send <svg><use href="#arrow"/></svg></button>
+          <button id="stop" type="button" hidden><span></span>Stop generation</button>
+        </div>
+      </form>
+      <div class="metrics" aria-label="Last response metrics">
+        <span title="Time to first text"><svg><use href="#bolt"/></svg>TTFT <b id="ttft">—</b></span>
+        <span title="End-to-end response time"><svg><use href="#clock"/></svg>Latency <b id="latency">—</b></span>
+        <span><svg><use href="#tokens"/></svg>Tokens <b id="tokensUsed">—</b></span>
+      </div>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editorTitle">
+    <form id="agentForm">
+      <h2 id="editorTitle">Create agent</h2>
+      <label>Name<input id="name" required maxlength="120" autocomplete="off" placeholder="e.g. Welcome assistant"></label>
+      <label>System prompt<textarea id="prompt" rows="6" required placeholder="Describe how your agent should respond."></textarea></label>
+      <label class="toggle"><input type="checkbox" id="active" role="switch">Active</label>
+      <p id="formError" role="alert"></p>
+      <div class="row"><button id="cancel" type="button">Cancel</button><button class="primary" id="save">Save agent</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
