@@ -1,3 +1,6 @@
+from datetime import datetime
+
+from app.core.restaurant import LOCAL_ZONE
 from app.core.timing import timing
 from app.llm.provider import ChatMessage, Completion, LLMProvider, TokenUsage, ToolResult, TurnMessage
 from app.tools.dispatcher import ToolError, dispatch
@@ -14,6 +17,8 @@ async def run_agent(
 ) -> Completion:
     """Keep intermediate requests and results private to this single turn."""
     history: list[TurnMessage] = list(messages)
+    facts: list[str] = []
+    prompted = False
     definitions = [TOOLS[name].definition() for name in sorted(allowed)]
     failed_calls: set[tuple[str, str]] = set()
     seen_ids: set[str] = set()
@@ -30,7 +35,20 @@ async def run_agent(
         else:
             total = None  # Do not report a partial count as the full cost.
         if isinstance(reply, Completion):
-            return Completion(reply.content, total)
+            if context is None:
+                return Completion(reply.content, total)
+            if not facts and not prompted and iteration + 1 < MAX_ITERATIONS:
+                prompted = True
+                history.append({"role": "system", "content": (
+                    "Use the appropriate tool now. If the customer requested a booking "
+                    "and supplied the slot and party size, call prepare_reservation. "
+                    "Do not invent missing inputs."
+                )})
+                continue
+            return Completion(" ".join(facts) or (
+                "I haven't verified a reservation. For a new request, what date, "
+                "time and party size would you like? For a status lookup, share the reservation ID."
+            ), total)
 
         if iteration == MAX_ITERATIONS - 1 or len(seen_ids) + len(reply.calls) > MAX_TOOL_CALLS:
             raise ToolError("Tool execution limit reached")
@@ -47,6 +65,27 @@ async def run_agent(
                 output = await dispatch(call.name, call.arguments, allowed, context)
             if "error" in output:
                 failed_calls.add(signature)
+            if context is not None:
+                if "error" in output:
+                    return Completion(f"The restaurant could not complete that request. {output['error']}", total)
+                if call.name in {"prepare_reservation", "get_reservation"}:
+                    status = {"pending": "pending; explicit confirmation is required",
+                              "confirmed": "active", "cancelled": "cancelled"}[output["status"]]
+                    return Completion(f"Reservation {output['id']} is {status}.", total)
+                if call.name == "check_availability":
+                    state = "available" if output["available"] else "unavailable"
+                    start = datetime.fromisoformat(output["starts_at"]).astimezone(LOCAL_ZONE)
+                    facts.append(f"A table for {output['party_size']} is {state} on "
+                                 f"{start:%A, %d %B %Y at %H:%M} Asia/Kolkata.")
+                elif call.name == "get_restaurant_hours":
+                    for day, hours in output["hours"].items():
+                        facts.append(f"Fictional demo: closed on {day.title()}." if hours == "Closed"
+                                     else f"{day.title()}: {hours} Asia/Kolkata.")
+                    if output.get("scheduled_starts"):
+                        facts.append("Scheduled starts: " + ", ".join(output["scheduled_starts"]) + ".")
+                elif call.name == "get_restaurant_details":
+                    facts.append(f"{output['restaurant']}: {output['address']}. {output['cuisine']}. "
+                                 + ", ".join(output["features"]) + ".")
             history.append(ToolResult(call.id, output))
 
     raise ToolError("Tool execution limit reached")

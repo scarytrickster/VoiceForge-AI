@@ -148,3 +148,23 @@ async def test_groq_wire_format(monkeypatch):
     assert assistant["tool_calls"] == [call]
     assert result["role"] == "tool" and result["tool_call_id"] == "a"
     assert json.loads(result["content"])["cuisine"] == "Coastal Indian"
+
+async def test_unexecuted_reservation_claim_is_never_published():
+    invented = "Pending reservation 88635916-e8d8-4a1a-aace-f932744846cb"
+    fake = FakeProvider(Completion(invented), Completion(invented))
+    answer = await run_agent(fake, PROMPT, TABLETALK_TOOLS, object())
+    assert "haven't verified" in answer.content
+    assert "88635916" not in answer.content
+
+
+@pytest.mark.parametrize("result,expected", [
+    ({"id": "backend-id", "status": "pending"}, "Reservation backend-id is pending"),
+    ({"error": "No suitable table available"}, "could not complete"),
+])
+async def test_preparation_returns_only_dispatch_outcome(monkeypatch, result, expected):
+    handler = AsyncMock(return_value=result)
+    monkeypatch.setattr("app.services.agent_loop.dispatch", handler)
+    fake = FakeProvider(ToolRequest((ToolCall("call", "prepare_reservation", "{}"),)))
+    answer = await run_agent(fake, PROMPT, TABLETALK_TOOLS, object())
+    handler.assert_awaited_once()
+    assert expected in answer.content

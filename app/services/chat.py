@@ -36,7 +36,7 @@ TABLETALK_RULE = (
     "For dated hours use get_restaurant_hours(local_date=YYYY-MM-DD); trust its weekday and scheduled_starts. "
     "Scheduled starts do not imply availability. Use check_availability for inventory. "
     "For tool arguments only, use ISO 8601 with +05:30. Slots start at opening and repeat every 90 minutes. "
-    "Only prepare a pending request when the user asks. Give its exact ID and explain "
+    "When the user requests a booking with a date, time and party size, call prepare_reservation. Give its exact ID and explain "
     "that no table is held. Confirmation and cancellation require separate user API actions. "
     "Never claim you booked, held, confirmed or cancelled a table. For status questions "
     "use get_reservation with the supplied ID and describe confirmed status as active. "
