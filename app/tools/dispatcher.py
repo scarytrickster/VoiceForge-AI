@@ -3,11 +3,13 @@ import asyncio
 from fastapi import HTTPException
 from pydantic import ValidationError
 
+from app.core.config import settings
 from app.core.timing import timing
 from app.tools.registry import TOOLS
 from app.tools.reservations import ToolContext
 
-TOOL_TIMEOUT = 2.0
+LOCAL_TIMEOUT = 2.0
+DATABASE_TIMEOUT = 10.0
 
 
 class ToolTimeout(TimeoutError):
@@ -30,7 +32,8 @@ async def dispatch(
         raise ToolError("Invalid tool arguments") from None
 
     try:
-        async with asyncio.timeout(TOOL_TIMEOUT):
+        budget = settings.tool_timeouts.get(name, DATABASE_TIMEOUT if tool.needs_context else LOCAL_TIMEOUT)
+        async with asyncio.timeout(budget):
             if tool.needs_context:
                 with timing("db." + name):
                     return await tool.handler(context, inputs)

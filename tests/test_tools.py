@@ -111,7 +111,7 @@ async def test_timeout_cancels_handler(monkeypatch):
             cancelled.set()
 
     monkeypatch.setitem(TOOLS, DETAILS, replace(TOOLS[DETAILS], handler=slow))
-    monkeypatch.setattr(dispatcher, "TOOL_TIMEOUT", 0.01)
+    monkeypatch.setattr(settings, "tool_timeouts", {DETAILS: 0.01})
     with pytest.raises(TimeoutError):
         await dispatch(DETAILS, "{}", TABLETALK_TOOLS)
     assert cancelled.is_set()

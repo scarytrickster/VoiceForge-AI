@@ -1,3 +1,4 @@
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, SecretStr
@@ -17,6 +18,11 @@ class Settings(BaseSettings):
     max_overflow: int = Field(default=2, ge=0)
     pool_timeout: float = Field(default=5, gt=0, allow_inf_nan=False)
     pool_pre_ping: bool = True
+    tool_timeouts: dict[
+        Literal["get_restaurant_details", "get_restaurant_hours", "check_availability",
+                "prepare_reservation", "get_reservation"],
+        Annotated[float, Field(gt=0, allow_inf_nan=False)],
+    ] = Field(default_factory=dict)
     groq_api_key: SecretStr | None = None
     groq_model: str = ""
     tabletalk_agent_id: UUID | None = None
