@@ -2,9 +2,12 @@ from datetime import datetime
 from contextlib import aclosing
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
+from app.services.booking_draft import BookingDraft, collecting_booking
 from app.core.restaurant import LOCAL_ZONE
 from app.core.timing import timing
-from app.llm.provider import ChatMessage, Completion, LLMProvider, TokenUsage, ToolResult, TurnMessage
+from app.llm.provider import ChatMessage, Completion, LLMProvider, TokenUsage, ToolCall, ToolRequest, ToolResult, TurnMessage
 from app.tools.dispatcher import ToolError, dispatch, validate_call
 from app.tools.registry import TOOLS
 from app.tools.reservations import ToolContext
@@ -47,7 +50,15 @@ async def agent_steps(
     for iteration in range(MAX_ITERATIONS):
         with timing("llm", iteration=iteration + 1):
             generate = provider.stream_tool_round if streaming else provider.generate_with_tools
-            reply = await generate(history, definitions)
+            if context is not None and iteration == 0 and collecting_booking(messages):
+                reply = await provider.generate([*messages, {"role": "system", "content": (
+                    "Return ONLY the current booking draft as JSON with keys intent "
+                    "(book or availability), party_size, local_date and local_time. "
+                    "Use prior turns and latest corrections. Use null for missing or ambiguous "
+                    "details; never guess. If customer changed topics return {}."
+                )}])
+            else:
+                reply = await generate(history, definitions)
         if total is not None and reply.usage is not None:
             total = TokenUsage(
                 total.prompt_tokens + reply.usage.prompt_tokens,
@@ -56,6 +67,18 @@ async def agent_steps(
             )
         else:
             total = None  # Do not report a partial count as the full cost.
+        if context is not None and not facts and isinstance(reply, Completion):
+            try:
+                draft = BookingDraft.model_validate_json(reply.content, strict=True)
+            except ValidationError:
+                pass  # Unstructured model prose still goes through the grounding guard.
+            else:
+                question = draft.question()
+                if question:
+                    yield Completion(question, total)
+                    return
+                name = "prepare_reservation" if draft.intent == "book" else "check_availability"
+                reply = ToolRequest((ToolCall(f"draft-{iteration}", name, draft.arguments()),))
         if isinstance(reply, Completion):
             if context is None:
                 yield Completion(reply.content, total)

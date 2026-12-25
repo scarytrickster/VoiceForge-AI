@@ -118,6 +118,7 @@ class GroqProvider:
             return Completion(content, usage)
 
     async def stream_tool_round(self, messages, tools) -> Completion | ToolRequest:
+        content = []
         parts: dict[int, list[str]] = {}
         finish = usage = None
         async with self._client() as client:
@@ -132,6 +133,8 @@ class GroqProvider:
                     for choice in chunk.choices:
                         if finish or choice.index != 0:
                             raise ProviderError
+                        if choice.delta.content:
+                            content.append(choice.delta.content)
                         for fragment in choice.delta.tool_calls or ():
                             fields = parts.setdefault(fragment.index, ["", "", ""])
                             fields[0] += fragment.id or ""
@@ -140,7 +143,7 @@ class GroqProvider:
                                 fields[2] += fragment.function.arguments or ""
                         finish = choice.finish_reason
         if finish == "stop" and not parts:
-            return Completion("", usage)  # Model prose is never customer-facing here.
+            return Completion("".join(content), usage)  # Parsed internally; never emitted as a delta.
         if finish != "tool_calls" or not parts or sorted(parts) != list(range(len(parts))):
             raise ProviderError
         calls = tuple(ToolCall(*parts[i]) for i in sorted(parts))

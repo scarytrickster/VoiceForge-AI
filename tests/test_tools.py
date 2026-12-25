@@ -168,3 +168,30 @@ async def test_preparation_returns_only_dispatch_outcome(monkeypatch, result, ex
     answer = await run_agent(fake, PROMPT, TABLETALK_TOOLS, object())
     handler.assert_awaited_once()
     assert expected in answer.content
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_booking_draft_across_turns_and_correction(monkeypatch, failure):
+    history = []
+    backend = AsyncMock(return_value={"error": "No suitable table available"} if failure
+                        else {"id": "backend-id", "status": "pending"})
+    monkeypatch.setattr("app.services.agent_loop.dispatch", backend)
+    for user, size, day, clock, question in [
+        ("Book a table", None, None, None, "party size, date and time"),
+        ("For 6 people", 6, None, None, "date and time"),
+        ("January 5 2030", 6, "2030-01-05", None, "What time"),
+        ("Actually for 4 at 11 AM", 4, "2030-01-05", "11:00", None),
+    ]:
+        history.append({"role": "user", "content": user})
+        draft = dict(intent="book", party_size=size, local_date=day, local_time=clock)
+        fake = FakeProvider()
+        fake.generate = AsyncMock(return_value=Completion(json.dumps(draft)))
+        answer = await run_agent(fake, history,
+                                 TABLETALK_TOOLS, object())
+        if question:
+            assert question in answer.content
+            backend.assert_not_awaited()
+        history.append({"role": "assistant", "content": answer.content})
+    backend.assert_awaited_once()
+    name, args, *_ = backend.await_args.args
+    assert name == "prepare_reservation" and json.loads(args)["party_size"] == 4
+    assert ("No suitable table" if failure else "backend-id is pending") in answer.content
