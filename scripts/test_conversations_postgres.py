@@ -78,12 +78,14 @@ async def check_tools(client, engine, monkeypatch):
                 raise ProviderError
             return ToolRequest((ToolCall("hours", "get_restaurant_hours", '{"day":"monday"}'),))
 
+    ToolFake.stream_tool_round = ToolFake.generate_with_tools
     monkeypatch.setitem(app.dependency_overrides, get_provider, ToolFake)
     monkeypatch.setattr(settings, "tabletalk_agent_id", None)
     ordinary = await client.post(path + "/chat", json={"content": "Hi"})
     assert ordinary.json()["message"]["content"] == "Ordinary chat"
     monkeypatch.setattr(settings, "tabletalk_agent_id", UUID(agent_id))
-    assert (await client.post(path + "/chat/stream", json={"content": "Stream"})).status_code == 409
+    streamed = await client.post(path + "/chat/stream", json={"content": "Stream"})
+    assert all("event: " + name in streamed.text for name in ("tool_start", "tool_end", "done"))
     response = await client.post(path + "/chat", json={"content": "Monday?"})
     assert response.json()["message"]["content"] == "Fictional demo: closed on Monday."
     failure = await client.post(path + "/chat", json={"content": "Fail"})
@@ -91,6 +93,7 @@ async def check_tools(client, engine, monkeypatch):
     history = (await client.get(path + "/messages")).json()
     assert [(row["role"], row["content"]) for row in history] == [
         ("user", "Hi"), ("assistant", "Ordinary chat"),
+        ("user", "Stream"), ("assistant", "Fictional demo: closed on Monday."),
         ("user", "Monday?"), ("assistant", "Fictional demo: closed on Monday."),
         ("user", "Fail"),
     ]

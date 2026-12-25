@@ -20,9 +20,7 @@ class ToolError(Exception):
     """The proposed call was rejected or its handler failed."""
 
 
-async def dispatch(
-    name: str, arguments: str, allowed: frozenset[str], context: ToolContext | None = None
-) -> dict:
+def validate_call(name, arguments, allowed, context):
     tool = TOOLS.get(name)
     if tool is None or name not in allowed or (tool.needs_context and context is None):
         raise ToolError("Tool not allowed")
@@ -31,6 +29,13 @@ async def dispatch(
     except ValidationError:
         raise ToolError("Invalid tool arguments") from None
 
+    return tool, inputs
+
+
+async def dispatch(
+    name: str, arguments: str, allowed: frozenset[str], context: ToolContext | None = None
+) -> dict:
+    tool, inputs = validate_call(name, arguments, allowed, context)
     try:
         budget = settings.tool_timeouts.get(name, DATABASE_TIMEOUT if tool.needs_context else LOCAL_TIMEOUT)
         async with asyncio.timeout(budget):

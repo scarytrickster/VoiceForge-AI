@@ -58,6 +58,10 @@ class LLMProvider(Protocol):
         self, messages: list[TurnMessage], tools: list[ToolDefinition]
     ) -> Completion | ToolRequest: ...
 
+    async def stream_tool_round(
+        self, messages: list[TurnMessage], tools: list[ToolDefinition]
+    ) -> Completion | ToolRequest: ...
+
     def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[StreamChunk, None]:
         """Exhaust normally only after a complete reply. Raise on interruption."""
         ...

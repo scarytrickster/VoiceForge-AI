@@ -38,3 +38,5 @@ credentials*.json
 !/docs/phase07-streaming.md
 !/docs/phase08a-tool-calling.md
 !/docs/phase08b-reservations.md
+
+!/docs/phase08c-streaming-tools.md

@@ -117,6 +117,37 @@ class GroqProvider:
                 raise ProviderError
             return Completion(content, usage)
 
+    async def stream_tool_round(self, messages, tools) -> Completion | ToolRequest:
+        parts: dict[int, list[str]] = {}
+        finish = usage = None
+        async with self._client() as client:
+            upstream = await client.chat.completions.create(
+                model=settings.groq_model.strip(), messages=[_wire_message(m) for m in messages],
+                tools=[{"type": "function", "function": asdict(t)} for t in tools],
+                tool_choice="auto", stream=True, max_completion_tokens=1024,
+            )
+            async with upstream:
+                async for chunk in upstream:
+                    usage = _usage(chunk.usage or (chunk.x_groq and chunk.x_groq.usage)) or usage
+                    for choice in chunk.choices:
+                        if finish or choice.index != 0:
+                            raise ProviderError
+                        for fragment in choice.delta.tool_calls or ():
+                            fields = parts.setdefault(fragment.index, ["", "", ""])
+                            fields[0] += fragment.id or ""
+                            if fragment.function:
+                                fields[1] += fragment.function.name or ""
+                                fields[2] += fragment.function.arguments or ""
+                        finish = choice.finish_reason
+        if finish == "stop" and not parts:
+            return Completion("", usage)  # Model prose is never customer-facing here.
+        if finish != "tool_calls" or not parts or sorted(parts) != list(range(len(parts))):
+            raise ProviderError
+        calls = tuple(ToolCall(*parts[i]) for i in sorted(parts))
+        if any(not all(parts[i]) for i in parts):
+            raise ProviderError
+        return ToolRequest(calls, usage)
+
     def stream(self, messages: list[ChatMessage]) -> AsyncGenerator[StreamChunk, None]:
         # Run configuration validation before StreamingResponse sends HTTP headers.
         _api_key()

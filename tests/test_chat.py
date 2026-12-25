@@ -178,18 +178,24 @@ async def test_rejected_tool_never_saves_an_answer(
     assert not provider.calls
 
 
-async def test_streaming_tool_agent_rejected_before_save(client, db, monkeypatch):
+async def test_streaming_tool_agent_discards_unverified_prose(client, db, provider, monkeypatch):
     agent_id = uuid4()
     monkeypatch.setattr(settings, "tabletalk_agent_id", agent_id)
     db.get.side_effect = [
         Conversation(id=ID, agent_id=agent_id, status="open"),
         Agent(id=agent_id, is_active=True, system_prompt="Be helpful"),
     ]
+    db.__aenter__.return_value = db
+    db.get.side_effect = [Conversation(id=ID, agent_id=agent_id, status="open"),
+                          Agent(id=agent_id, is_active=True, system_prompt="Help"),
+                          Conversation(id=ID, agent_id=agent_id, status="open")]
+    monkeypatch.setattr(app.state, "session_factory", lambda: db, raising=False)
+    provider.stream_tool_round = AsyncMock(return_value=Completion("Pending invented-id"))
     async with client:
         response = await client.post(URL + "/stream", json={"content": "Hi"})
-    assert response.status_code == 409
-    assert "Streaming" in response.json()["detail"]
-    db.add.assert_not_called()
+    assert response.status_code == 200
+    assert "invented-id" not in response.text and "event: done" in response.text
+    assert "haven't verified" in response.text
 
 
 @pytest.mark.parametrize("status,error", [

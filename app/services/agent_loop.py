@@ -1,9 +1,11 @@
 from datetime import datetime
+from contextlib import aclosing
+from dataclasses import dataclass
 
 from app.core.restaurant import LOCAL_ZONE
 from app.core.timing import timing
 from app.llm.provider import ChatMessage, Completion, LLMProvider, TokenUsage, ToolResult, TurnMessage
-from app.tools.dispatcher import ToolError, dispatch
+from app.tools.dispatcher import ToolError, dispatch, validate_call
 from app.tools.registry import TOOLS
 from app.tools.reservations import ToolContext
 
@@ -11,10 +13,29 @@ MAX_ITERATIONS = 5
 MAX_TOOL_CALLS = 6
 
 
+@dataclass(frozen=True)
+class ToolProgress:
+    event: str
+    tool: str
+    ok: bool | None = None
+
+
 async def run_agent(
     provider: LLMProvider, messages: list[ChatMessage], allowed: frozenset[str],
     context: ToolContext | None = None,
 ) -> Completion:
+    async with aclosing(agent_steps(provider, messages, allowed, context)) as steps:
+        async for step in steps:
+            if isinstance(step, Completion):
+                return step
+    raise ToolError("Missing completion")
+
+
+async def agent_steps(
+    provider: LLMProvider, messages: list[ChatMessage], allowed: frozenset[str],
+    context: ToolContext | None = None,
+    *, streaming: bool = False,
+):
     """Keep intermediate requests and results private to this single turn."""
     history: list[TurnMessage] = list(messages)
     facts: list[str] = []
@@ -25,7 +46,8 @@ async def run_agent(
     total: TokenUsage | None = TokenUsage(0, 0, 0)
     for iteration in range(MAX_ITERATIONS):
         with timing("llm", iteration=iteration + 1):
-            reply = await provider.generate_with_tools(history, definitions)
+            generate = provider.stream_tool_round if streaming else provider.generate_with_tools
+            reply = await generate(history, definitions)
         if total is not None and reply.usage is not None:
             total = TokenUsage(
                 total.prompt_tokens + reply.usage.prompt_tokens,
@@ -36,7 +58,8 @@ async def run_agent(
             total = None  # Do not report a partial count as the full cost.
         if isinstance(reply, Completion):
             if context is None:
-                return Completion(reply.content, total)
+                yield Completion(reply.content, total)
+                return
             if not facts and not prompted and iteration + 1 < MAX_ITERATIONS:
                 prompted = True
                 history.append({"role": "system", "content": (
@@ -45,10 +68,11 @@ async def run_agent(
                     "Do not invent missing inputs."
                 )})
                 continue
-            return Completion(" ".join(facts) or (
+            yield Completion(" ".join(facts) or (
                 "I haven't verified a reservation. For a new request, what date, "
                 "time and party size would you like? For a status lookup, share the reservation ID."
             ), total)
+            return
 
         if iteration == MAX_ITERATIONS - 1 or len(seen_ids) + len(reply.calls) > MAX_TOOL_CALLS:
             raise ToolError("Tool execution limit reached")
@@ -56,22 +80,35 @@ async def run_agent(
         if not ids or "" in ids or len(ids) != len(reply.calls) or ids & seen_ids:
             raise ToolError("Invalid tool call IDs")
         seen_ids.update(ids)
+        if streaming:
+            for call in reply.calls:
+                validate_call(call.name, call.arguments, allowed, context)
         history.append(reply)
         for call in reply.calls:
             signature = (call.name, call.arguments)
             if signature in failed_calls:
                 raise ToolError("Repeated rejected tool arguments")
-            with timing("tool", tool=call.name if call.name in allowed else "unknown"):
-                output = await dispatch(call.name, call.arguments, allowed, context)
+            if call.name not in allowed or call.name not in TOOLS:
+                raise ToolError("Tool not allowed")
+            yield ToolProgress("tool_start", call.name)
+            try:
+                with timing("tool", tool=call.name):
+                    output = await dispatch(call.name, call.arguments, allowed, context)
+            except (ToolError, TimeoutError):
+                yield ToolProgress("tool_end", call.name, False)
+                raise
+            yield ToolProgress("tool_end", call.name, "error" not in output)
             if "error" in output:
                 failed_calls.add(signature)
             if context is not None:
                 if "error" in output:
-                    return Completion(f"The restaurant could not complete that request. {output['error']}", total)
+                    yield Completion(f"The restaurant could not complete that request. {output['error']}", total)
+                    return
                 if call.name in {"prepare_reservation", "get_reservation"}:
                     status = {"pending": "pending; explicit confirmation is required",
                               "confirmed": "active", "cancelled": "cancelled"}[output["status"]]
-                    return Completion(f"Reservation {output['id']} is {status}.", total)
+                    yield Completion(f"Reservation {output['id']} is {status}.", total)
+                    return
                 if call.name == "check_availability":
                     state = "available" if output["available"] else "unavailable"
                     start = datetime.fromisoformat(output["starts_at"]).astimezone(LOCAL_ZONE)

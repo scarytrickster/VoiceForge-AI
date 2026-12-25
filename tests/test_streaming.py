@@ -239,3 +239,64 @@ async def test_groq_stream_without_network(monkeypatch, finish):
         with pytest.raises(ProviderError):
             async for _ in upstream:
                 pass
+
+async def test_interleaved_groq_tool_fragments(monkeypatch):
+    from app.llm.provider import ToolRequest
+
+    monkeypatch.setattr(settings, "groq_api_key", SecretStr("offline"))
+    monkeypatch.setattr(settings, "groq_model", "test")
+    async def send(self, request, **kwargs):
+        frames = []
+        for index, identifier, name, args in [
+            (1, "b", "get_restaurant_details", "{"), (0, "a", "get_restaurant_hours", '{"day":'),
+            (1, None, None, "}"), (0, None, None, '"monday"}'),
+        ]:
+            fragment = {"index": index, "id": identifier, "function": {"name": name, "arguments": args}}
+            frames.append({"tool_calls": [fragment], "content": "Fake pending ID"})
+        body = ""
+        for delta in frames + [{}]:
+            chunk = {"id": "x", "created": 1, "model": "test", "object": "chat.completion.chunk",
+                     "choices": [{"index": 0, "delta": delta, "finish_reason": None if delta else "tool_calls"}]}
+            body += f"data: {json.dumps(chunk)}\n\n"
+        return httpx.Response(200, request=request, content=body + "data: [DONE]\n\n",
+                              headers={"content-type": "text/event-stream"})
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    reply = await GroqProvider().stream_tool_round([], [])
+    assert isinstance(reply, ToolRequest)
+    assert [(c.id, c.arguments) for c in reply.calls] == [("a", '{"day":"monday"}'), ("b", "{}")]
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_stream_tool_interruption(monkeypatch, cancel):
+    from dataclasses import replace
+    from app.llm.provider import ToolRequest, ToolCall
+    from app.tools.registry import TOOLS
+
+    entered, closed = asyncio.Event(), asyncio.Event()
+    async def slow():
+        entered.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            closed.set()
+    name = "get_restaurant_details"
+    monkeypatch.setitem(TOOLS, name, replace(TOOLS[name], handler=slow))
+    monkeypatch.setattr(settings, "tool_timeouts", {name: 5 if cancel else 0.02})
+    provider = AsyncMock()
+    provider.stream_tool_round.return_value = ToolRequest((ToolCall("1", name, "{}"),))
+    factory = Mock(return_value=session())
+    upstream = streaming.stream_agent(provider, [], frozenset({name}), ID, factory)
+    stream = streaming.stream_chat(ID, upstream, factory)
+    assert "event: start" in await anext(stream)
+    assert "event: tool_start" in await anext(stream)
+    read = asyncio.create_task(anext(stream))
+    await entered.wait()
+    if cancel:
+        read.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await read
+    else:
+        assert "event: tool_end" in await read
+        assert '"timeout"' in await anext(stream)
+    await stream.aclose()
+    assert closed.is_set()
+    factory.assert_called_once()

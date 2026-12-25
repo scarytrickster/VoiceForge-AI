@@ -8,6 +8,8 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.services.agent_loop import ToolProgress, agent_steps
+from app.tools.reservations import ToolContext
 from app.llm.provider import ProviderError, ProviderRateLimited, StreamChunk
 from app.services.chat import BOOKING_CLAIM, GENERATION_TIMEOUT, save_reply
 
@@ -17,9 +19,20 @@ def event(name: str, **data: object) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+async def stream_agent(provider, messages, allowed, conversation_id, factory):
+    async with factory() as db:
+        steps = agent_steps(provider, messages, allowed, ToolContext(db, conversation_id), streaming=True)
+        async with aclosing(steps):
+            async for step in steps:
+                if isinstance(step, ToolProgress):
+                    yield step
+                else:
+                    yield StreamChunk(step.content, step.usage)
+
+
 async def stream_chat(
     conversation_id: UUID,
-    upstream: AsyncGenerator[StreamChunk, None],
+    upstream: AsyncGenerator[StreamChunk | ToolProgress, None],
     factory: async_sessionmaker[AsyncSession],
 ) -> AsyncGenerator[str, None]:
     yield event("start", conversation_id=str(conversation_id))
@@ -36,6 +49,12 @@ async def stream_chat(
                     chunk = await anext(upstream, None)
                 if chunk is None:
                     break
+                if isinstance(chunk, ToolProgress):
+                    data = {"tool": chunk.tool}
+                    if chunk.ok is not None:
+                        data["ok"] = chunk.ok
+                    yield event(chunk.event, **data)
+                    continue
                 if chunk.usage is not None:
                     usage = asdict(chunk.usage)
                 if not chunk.text:

@@ -76,8 +76,6 @@ async def prepare_turn(
             raise HTTPException(409, "Agent is inactive")
         allowed: frozenset[str] = frozenset()
         if settings.tabletalk_agent_id is not None and agent.id == settings.tabletalk_agent_id:
-            if streaming:
-                raise HTTPException(409, "TableTalk requires tools. Turn off Streaming and retry.")
             allowed = TABLETALK_TOOLS
 
         query = (

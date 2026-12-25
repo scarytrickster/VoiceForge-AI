@@ -12,7 +12,7 @@ from app.llm.provider import LLMProvider, ProviderNotConfigured
 from app.schemas.chat import ChatResponse
 from app.schemas.messages import MessageCreate
 from app.services.chat import chat, prepare_turn
-from app.services.streaming import stream_chat
+from app.services.streaming import stream_agent, stream_chat
 
 router = APIRouter(prefix="/conversations", tags=["Chat"])
 
@@ -65,12 +65,13 @@ async def send_stream(
     db: Database,
     provider: Annotated[LLMProvider, Depends(get_provider)],
 ) -> ChatStreamResponse:
-    messages, _ = await prepare_turn(db, conversation_id, data, streaming=True)
+    messages, allowed = await prepare_turn(db, conversation_id, data, streaming=True)
     factory = getattr(request.app.state, "session_factory", None)
     if factory is None:
         raise HTTPException(503, "Database unavailable")
     try:
-        upstream = provider.stream(messages)
+        upstream = (stream_agent(provider, messages, allowed, conversation_id, factory)
+                    if allowed else provider.stream(messages))
     except ProviderNotConfigured:
         raise HTTPException(503, "Chat provider is not configured") from None
     return ChatStreamResponse(
